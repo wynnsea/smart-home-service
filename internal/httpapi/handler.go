@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"smart_home_service/internal/mqtt"
 	"smart_home_service/internal/store"
@@ -46,7 +48,7 @@ func NewServer(st *store.SQLiteStore, pub mqtt.Publisher, hub *ws.Hub, apiToken 
 	mux.HandleFunc("POST /api/schedules/{id}/toggle", s.handleToggleSchedule)
 	mux.HandleFunc("GET /ws", s.hub.ServeWS)
 
-	return s.corsMiddleware(s.authMiddleware(mux))
+	return s.loggingMiddleware(s.corsMiddleware(s.authMiddleware(mux)))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -95,6 +97,11 @@ func (s *Server) handleToggleDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	stateText := "OFF"
+	if device.IsOn {
+		stateText = "ON"
+	}
+	log.Printf("[DEVICE] %s (%s) -> %s (topic: %s)", device.ID, device.Nama, stateText, device.MQTTTopic)
 	s.hub.Broadcast("device.updated", device)
 
 	settings, err := s.store.GetSettings(r.Context())
@@ -140,6 +147,7 @@ func (s *Server) handleControlDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	log.Printf("[CONTROL] %s (%s) -> isOn=%v speed=%d mode=%s", device.ID, device.Nama, device.IsOn, device.Speed, device.Mode)
 	s.hub.Broadcast("device.updated", device)
 	writeJSON(w, http.StatusOK, device)
 }
@@ -249,6 +257,7 @@ func (s *Server) handleApplyScene(w http.ResponseWriter, r *http.Request) {
 		_ = s.publisher.PublishDeviceCommand(dev)
 		s.hub.Broadcast("device.updated", dev)
 	}
+	log.Printf("[SCENE] %s diaktifkan (%d perangkat)", scene, len(devices))
 
 	settings, err := s.store.GetSettings(r.Context())
 	if err == nil && settings.SmartNotifications {
@@ -283,8 +292,33 @@ func (s *Server) handleToggleSchedule(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	log.Printf("[SCHEDULE] %s (%s) -> isActive=%v", schedule.ID, schedule.Title, schedule.IsActive)
 	s.hub.Broadcast("schedule.updated", schedule)
 	writeJSON(w, http.StatusOK, schedule)
+}
+
+func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" {
+			log.Printf("[WS] %s %s", r.Method, r.URL.Path)
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		log.Printf("[HTTP] %s %s -> %d (%s)", r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
 }
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {

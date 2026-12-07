@@ -61,6 +61,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 }
 
 func (s *Scheduler) executeSchedule(ctx context.Context, id, title, today string) {
+	log.Printf("[SCHEDULER] menjalankan jadwal %s (%s)", id, title)
 	switch id {
 	case "sch-1": // 06.00 Matikan Lampu Teras
 		s.setDevice(ctx, "tr-lampu-1", false)

@@ -103,6 +103,7 @@ func (b *Bridge) PublishDeviceCommand(device models.Device) error {
 	if err := tok.Error(); err != nil {
 		return err
 	}
+	log.Printf("[MQTT PUB] %s/set -> %s", device.MQTTTopic, payload)
 
 	if device.Type == "kipas" || device.Type == "ac" {
 		ctrlPayload, _ := json.Marshal(map[string]any{
@@ -122,6 +123,7 @@ func (b *Bridge) handleMessage(_ paho.Client, msg paho.Message) {
 
 	topic := msg.Topic()
 	raw := strings.TrimSpace(string(msg.Payload()))
+	log.Printf("[MQTT SUB] %s <- %s", topic, raw)
 
 	switch {
 	case strings.HasSuffix(topic, "/state"):
